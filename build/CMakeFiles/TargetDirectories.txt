@@ -1,3 +1,0 @@
-/Users/bobdresner/Desktop/C++/AudioVis/build/CMakeFiles/AudioVisualizer.dir
-/Users/bobdresner/Desktop/C++/AudioVis/build/CMakeFiles/edit_cache.dir
-/Users/bobdresner/Desktop/C++/AudioVis/build/CMakeFiles/rebuild_cache.dir
