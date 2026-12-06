@@ -104,8 +104,15 @@ elseif(UNIX AND NOT EMSCRIPTEN)
 endif()
 
 if(EMSCRIPTEN)
-    set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".html")
-    target_link_options(${PROJECT_NAME} PRIVATE -sALLOW_MEMORY_GROWTH=1)
+    # Web build -> index.html / index.js / index.wasm, ready for GitHub Pages.
+    set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "index" SUFFIX ".html")
+    target_link_options(${PROJECT_NAME} PRIVATE
+        -sALLOW_MEMORY_GROWTH=1
+        -sFORCE_FILESYSTEM=1                         # songs are copied into an in-memory FS
+        "-sEXPORTED_RUNTIME_METHODS=['FS','ccall']"  # used by web/shell.html
+        "--shell-file=${CMAKE_SOURCE_DIR}/web/shell.html"
+    )
+    set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/web/shell.html")
 endif()
 
 # ---------------------------------------------------------------------------

@@ -92,7 +92,12 @@ void showOpenDialog(App& app) {
                                              "Audio files (mp3, wav, flac, ogg)", 0);
     if (path) openSong(app, path);
 #else
-    (void)app;  // web build: replace with an <input type="file"> hook
+    // Web build: the page (web/shell.html) opens a file picker, copies the
+    // chosen file into the in-memory file system and calls audiovis_open().
+    (void)app;
+    EM_ASM({
+        if (Module.audiovisPickFile) Module.audiovisPickFile();
+    });
 #endif
 }
 
@@ -189,11 +194,9 @@ void drawTopBar(App& app, float winW) {
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoBringToFrontOnFocus);
 
-#ifndef __EMSCRIPTEN__
     if (ImGui::Button("Open...")) showOpenDialog(app);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open a song (O)");
     ImGui::SameLine();
-#endif
     ImGui::BeginDisabled(!p.loaded());
     if (ImGui::Button(p.isPlaying() ? "Pause" : "Play", {70.f, 0.f})) p.togglePlay();
     ImGui::EndDisabled();
@@ -297,6 +300,18 @@ void saveSnapshot(App& app, int w, int h) {
 
 void frame(void* arg) {
     App& app = *static_cast<App*>(arg);
+
+#ifdef __EMSCRIPTEN__
+    // Web build: keep the canvas the size of the browser window (or iframe).
+    if (!isFullscreen(app)) {
+        int cssW = EM_ASM_INT({ return window.innerWidth; });
+        int cssH = EM_ASM_INT({ return window.innerHeight; });
+        int curW = 0, curH = 0;
+        SDL_GetWindowSize(app.window, &curW, &curH);
+        if (cssW > 0 && cssH > 0 && (cssW != curW || cssH != curH))
+            SDL_SetWindowSize(app.window, cssW, cssH);
+    }
+#endif
 
     SDL_Event e;
     while (SDL_PollEvent(&e)) handleEvent(app, e);
@@ -405,7 +420,19 @@ void setupStyle(App& app) {
     c[ImGuiCol_PopupBg] = {0.08f, 0.08f, 0.14f, 0.98f};
 }
 
+#ifdef __EMSCRIPTEN__
+App* gApp = nullptr;  // for audiovis_open(), called from JavaScript
+#endif
+
 }  // namespace
+
+#ifdef __EMSCRIPTEN__
+// Called by web/shell.html after it copies a picked or dropped file into the
+// in-memory file system.
+extern "C" EMSCRIPTEN_KEEPALIVE void audiovis_open(const char* path) {
+    if (gApp && path) openSong(*gApp, path);
+}
+#endif
 
 int main(int argc, char** argv) {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
@@ -424,7 +451,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_SetWindowMinimumSize(app.window, 900, 560);
+#ifndef __EMSCRIPTEN__
+    SDL_SetWindowMinimumSize(app.window, 900, 560);  // web: the page decides the size
+#endif
     app.renderer = SDL_CreateRenderer(app.window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!app.renderer) {
         std::fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
@@ -446,6 +475,10 @@ int main(int argc, char** argv) {
         if (const char* sz = SDL_getenv("AUDIOVIS_SNAPSHOT_SIZE"))
             if (std::sscanf(sz, "%dx%d", &w, &h) == 2) SDL_SetWindowSize(app.window, w, h);
     }
+
+#ifdef __EMSCRIPTEN__
+    gApp = &app;
+#endif
 
     std::string err;
     if (!app.player.init(err)) app.message = err;

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Audio Visualizer</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #05050a; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+    #status {
+      position: fixed; inset: 0; display: grid; place-items: center;
+      color: #c8c8ff; font: 15px system-ui, sans-serif; pointer-events: none;
+    }
+    #drop {
+      position: fixed; inset: 12px; border: 2px dashed #8a7cff; border-radius: 16px;
+      background: rgba(30, 20, 70, 0.35); display: none; place-items: center;
+      color: #fff; font: 600 20px system-ui, sans-serif; pointer-events: none;
+    }
+    body.dragging #drop { display: grid; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+  <div id="status">Loading…</div>
+  <div id="drop">Drop the song to play it</div>
+  <input id="file" type="file" accept=".mp3,.wav,.flac,.ogg,audio/*" hidden>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const fileInput = document.getElementById('file');
+    let ready = false;
+    let songCount = 0;
+
+    // Copies a browser File into Emscripten's in-memory file system and
+    // asks the C++ side to open it.
+    async function openFile(file) {
+      if (!file || !ready) return;
+      const data = new Uint8Array(await file.arrayBuffer());
+      try { Module.FS.mkdir('/songs'); } catch (e) { /* already exists */ }
+      // A fresh folder per song keeps names unique without renaming the file.
+      const dir = '/songs/' + (++songCount);
+      Module.FS.mkdir(dir);
+      const path = dir + '/' + file.name.replace(/[\/\\]/g, '_');
+      Module.FS.writeFile(path, data);
+      Module.ccall('audiovis_open', null, ['string'], [path]);
+      document.getElementById('canvas').focus();
+    }
+
+    fileInput.addEventListener('change', () => {
+      openFile(fileInput.files[0]);
+      fileInput.value = '';
+    });
+
+    let dragDepth = 0;
+    window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+    window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+    window.addEventListener('dragover', e => e.preventDefault());
+    window.addEventListener('drop', e => {
+      e.preventDefault();
+      dragDepth = 0;
+      document.body.classList.remove('dragging');
+      openFile(e.dataTransfer.files[0]);
+    });
+
+    var Module = {
+      canvas: document.getElementById('canvas'),
+      // Called from C++ (Open... button or the O key).
+      audiovisPickFile() { fileInput.click(); },
+      onRuntimeInitialized() {
+        ready = true;
+        statusEl.remove();
+      },
+      setStatus(text) { if (!ready && text) statusEl.textContent = text; },
+      print: (...args) => console.log(...args),
+      printErr: (...args) => console.warn(...args),
+    };
+    window.addEventListener('error', () => { if (!ready) statusEl.textContent = 'Sorry, the visualizer failed to load.'; });
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>
