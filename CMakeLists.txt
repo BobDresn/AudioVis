@@ -109,7 +109,10 @@ if(EMSCRIPTEN)
     target_link_options(${PROJECT_NAME} PRIVATE
         -sALLOW_MEMORY_GROWTH=1
         -sFORCE_FILESYSTEM=1                         # songs are copied into an in-memory FS
-        "-sEXPORTED_RUNTIME_METHODS=['FS','ccall']"  # used by web/shell.html
+        # FS + ccall: used by web/shell.html. HEAPF32: miniaudio's Web Audio
+        # callback reads Module.HEAPF32, which newer Emscripten only exposes
+        # when exported (without it: silent audio and a frozen visualizer).
+        "-sEXPORTED_RUNTIME_METHODS=['FS','ccall','HEAPF32']"
         "--shell-file=${CMAKE_SOURCE_DIR}/web/shell.html"
     )
     set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/web/shell.html")
