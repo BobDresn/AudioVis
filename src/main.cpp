@@ -4,6 +4,7 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -25,12 +26,20 @@
 namespace {
 
 constexpr int kBars = 64;
-constexpr float kControlsHeight = 92.f;
+
+// Bar backgrounds match the visualizer's gradient so the screen reads as one piece.
+const ImVec4 kTopBarBg{14 / 255.f, 12 / 255.f, 28 / 255.f, 1.f};
+const ImVec4 kBottomBarBg{5 / 255.f, 5 / 255.f, 10 / 255.f, 1.f};
+const ImVec4 kAccent{0.85f, 0.35f, 0.75f, 1.f};
+const ImVec4 kAccentHover{0.95f, 0.45f, 0.85f, 1.f};
 
 struct App {
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
-    float dpiScale = 1.f;
+    float dpiScale = 1.f;   // pixels per window point (2 on Retina)
+    float fontScale = 1.f;  // dpiScale the font atlas was built for
+    float topBarH = 0.f;    // measured each frame
+    float bottomBarH = 0.f;
 
     AudioPlayer player;
     Analyzer analyzer{kBars};
@@ -41,6 +50,11 @@ struct App {
     std::string message;  // errors / hints shown in the control bar
     float seekDrag = 0.f;
     bool seeking = false;
+
+    // Developer aid: AUDIOVIS_SNAPSHOT=out.bmp renders ~90 frames muted, saves
+    // a screenshot and quits (optional AUDIOVIS_SNAPSHOT_SIZE=1600x900).
+    const char* snapshotPath = nullptr;
+    int frameCount = 0;
 
     Uint64 lastTicks = 0;
     float time = 0.f;
@@ -82,6 +96,14 @@ void showOpenDialog(App& app) {
 #endif
 }
 
+bool isFullscreen(const App& app) {
+    return (SDL_GetWindowFlags(app.window) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
+void setFullscreen(App& app, bool on) {
+    SDL_SetWindowFullscreen(app.window, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+}
+
 void handleEvent(App& app, const SDL_Event& e) {
     ImGui_ImplSDL2_ProcessEvent(&e);
     switch (e.type) {
@@ -106,30 +128,151 @@ void handleEvent(App& app, const SDL_Event& e) {
             if (e.key.keysym.sym == SDLK_b) app.vis.base = BaseShape((int(app.vis.base) + 1) % 3);
             if (e.key.keysym.sym == SDLK_p) app.vis.pulse = PulseStyle((int(app.vis.pulse) + 1) % 3);
             if (e.key.keysym.sym == SDLK_c) app.vis.color = !app.vis.color;
+            if (e.key.keysym.sym == SDLK_f) setFullscreen(app, !isFullscreen(app));
+            if (e.key.keysym.sym == SDLK_ESCAPE && isFullscreen(app)) setFullscreen(app, false);
             break;
     }
 }
 
-void drawControls(App& app, float winW, float winH) {
-    ImGui::SetNextWindowPos({0.f, winH - kControlsHeight});
-    ImGui::SetNextWindowSize({winW, kControlsHeight});
-    ImGui::Begin("Controls", nullptr,
+float buttonWidth(const char* label) {
+    return ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.f;
+}
+
+// Puts the next widget on the same line if `width` still fits, else wraps.
+void flowSameLine(float width) {
+    const float spacing = ImGui::GetStyle().ItemSpacing.x * 2.f;
+    float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+    if (ImGui::GetItemRectMax().x + spacing + width <= right) ImGui::SameLine(0.f, spacing);
+}
+
+// A button that stays highlighted while its option is selected.
+bool optionButton(const char* label, bool selected) {
+    if (selected) {
+        ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kAccentHover);
+    }
+    bool clicked = ImGui::Button(label);
+    if (selected) ImGui::PopStyleColor(2);
+    return clicked;
+}
+
+// "Label  [A][B][C]" row of option buttons. Returns the clicked index or -1.
+int optionGroup(const char* title, const char* const* labels, int count, int selected,
+                const char* tooltip) {
+    float width = ImGui::CalcTextSize(title).x + ImGui::GetStyle().ItemSpacing.x;
+    for (int i = 0; i < count; ++i) width += buttonWidth(labels[i]) + 2.f;
+    flowSameLine(width);
+
+    int clicked = -1;
+    ImGui::BeginGroup();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", title);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {2.f, ImGui::GetStyle().ItemSpacing.y});
+    for (int i = 0; i < count; ++i) {
+        ImGui::SameLine(0.f, i == 0 ? 8.f : 2.f);
+        if (optionButton(labels[i], i == selected)) clicked = i;
+    }
+    ImGui::PopStyleVar();
+    ImGui::EndGroup();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
+    return clicked;
+}
+
+// Top: transport buttons, volume and every display option as buttons.
+void drawTopBar(App& app, float winW) {
+    AudioPlayer& p = app.player;
+    ImGui::SetNextWindowPos({0.f, 0.f});
+    ImGui::SetNextWindowSizeConstraints({winW, 0.f}, {winW, FLT_MAX});
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, kTopBarBg);
+    ImGui::Begin("TopBar", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_NoBringToFrontOnFocus);
+
+#ifndef __EMSCRIPTEN__
+    if (ImGui::Button("Open...")) showOpenDialog(app);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open a song (O)");
+    ImGui::SameLine();
+#endif
+    ImGui::BeginDisabled(!p.loaded());
+    if (ImGui::Button(p.isPlaying() ? "Pause" : "Play", {70.f, 0.f})) p.togglePlay();
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Play / pause (Space)");
+
+    ImGui::SameLine();
+    float vol = p.volume() * 100.f;
+    ImGui::SetNextItemWidth(120.f);
+    if (ImGui::SliderFloat("##vol", &vol, 0.f, 100.f, "Volume %.0f%%")) p.setVolume(vol / 100.f);
+
+    static const char* baseLabels[] = {"Circle", "Curved", "Flat"};
+    int b = optionGroup("Base", baseLabels, 3, int(app.vis.base), "Shape of the base band (B)");
+    if (b >= 0) app.vis.base = BaseShape(b);
+
+    static const char* pulseLabels[] = {"Curve", "Bars", "Fuzzy"};
+    int pl = optionGroup("Pulse", pulseLabels, 3, int(app.vis.pulse), "How the music pulses (P)");
+    if (pl >= 0) app.vis.pulse = PulseStyle(pl);
+
+    flowSameLine(buttonWidth("Color"));
+    if (optionButton("Color", app.vis.color)) app.vis.color = !app.vis.color;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Spectrum colors or monochrome (C)");
+
+    const bool fs = isFullscreen(app);
+    const char* fsLabel = fs ? "Exit Fullscreen" : "Fullscreen";
+    // Right-aligned; drops to its own row when the window is too narrow.
+    float right = ImGui::GetWindowContentRegionMax().x - buttonWidth(fsLabel);
+    float afterPrev = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetStyle().ItemSpacing.x * 2.f;
+    if (afterPrev <= right)
+        ImGui::SameLine(right);
+    else
+        ImGui::SetCursorPosX(right);  // cursor is already on the next row
+    if (optionButton(fsLabel, fs)) setFullscreen(app, !fs);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(fs ? "Leave fullscreen (F / Esc)" : "Fill the screen (F)");
+
+    app.topBarH = ImGui::GetWindowHeight();
+    ImGui::GetWindowDrawList()->AddLine({0.f, app.topBarH - 1.f}, {winW, app.topBarH - 1.f},
+                                        IM_COL32(255, 255, 255, 18));
+    ImGui::End();
+    ImGui::PopStyleColor();
+}
+
+// Bottom: song title, then the progress bar as the bottom-most row.
+void drawBottomBar(App& app, float winW, float winH) {
+    AudioPlayer& p = app.player;
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float h = ImGui::GetTextLineHeight() + st.ItemSpacing.y + ImGui::GetFrameHeight() +
+                    st.WindowPadding.y * 2.f;
+    ImGui::SetNextWindowPos({0.f, winH - h});
+    ImGui::SetNextWindowSize({winW, h});
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, kBottomBarBg);
+    ImGui::Begin("BottomBar", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
 
-    AudioPlayer& p = app.player;
-    const bool loaded = p.loaded();
-    const float dur = float(p.duration());
+    // Title (or error), centred.
+    const bool error = !app.message.empty();
+    const char* title = error ? app.message.c_str()
+                        : p.loaded() ? app.songName.c_str()
+                                     : "No song loaded";
+    float tw = ImGui::CalcTextSize(title).x;
+    ImGui::SetCursorPosX(std::max(st.WindowPadding.x, (winW - tw) * 0.5f));
+    if (error)
+        ImGui::TextColored({1.f, 0.45f, 0.45f, 1.f}, "%s", title);
+    else if (p.loaded())
+        ImGui::TextUnformatted(title);
+    else
+        ImGui::TextDisabled("%s", title);
 
-    // Row 1: seek bar with elapsed / total time.
+    // Progress bar with elapsed / total time.
+    const float dur = float(p.duration());
     if (!app.seeking) app.seekDrag = float(p.position());
     std::string elapsed = formatTime(app.seeking ? app.seekDrag : p.position());
     std::string total = formatTime(dur);
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(elapsed.c_str());
     ImGui::SameLine();
     float totalW = ImGui::CalcTextSize(total.c_str()).x;
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - totalW - ImGui::GetStyle().ItemSpacing.x);
-    ImGui::BeginDisabled(!loaded || dur <= 0.f);
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - totalW - st.ItemSpacing.x);
+    ImGui::BeginDisabled(!p.loaded() || dur <= 0.f);
     ImGui::SliderFloat("##seek", &app.seekDrag, 0.f, std::max(dur, 0.001f), "");
     app.seeking = ImGui::IsItemActive();
     if (ImGui::IsItemDeactivatedAfterEdit()) p.seek(app.seekDrag);
@@ -137,50 +280,19 @@ void drawControls(App& app, float winW, float winH) {
     ImGui::SameLine();
     ImGui::TextUnformatted(total.c_str());
 
-    ImGui::Spacing();
-
-    // Row 2: buttons, volume, mode, song name / message.
-#ifndef __EMSCRIPTEN__
-    if (ImGui::Button("Open...")) showOpenDialog(app);
-    ImGui::SameLine();
-#endif
-    ImGui::BeginDisabled(!loaded);
-    if (ImGui::Button(p.isPlaying() ? "Pause" : " Play ", {70.f, 0.f})) p.togglePlay();
-    ImGui::EndDisabled();
-
-    ImGui::SameLine();
-    float vol = p.volume() * 100.f;
-    ImGui::SetNextItemWidth(130.f);
-    if (ImGui::SliderFloat("##vol", &vol, 0.f, 100.f, "Volume %.0f%%")) p.setVolume(vol / 100.f);
-
-    // Display options.
-    ImGui::SameLine();
-    int base = int(app.vis.base);
-    ImGui::SetNextItemWidth(150.f);
-    if (ImGui::Combo("##base", &base, "Base: Circle\0Base: Curved\0Base: Flat\0"))
-        app.vis.base = BaseShape(base);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shape of the base band (B)");
-
-    ImGui::SameLine();
-    int pulse = int(app.vis.pulse);
-    ImGui::SetNextItemWidth(150.f);
-    if (ImGui::Combo("##pulse", &pulse, "Pulse: Curve\0Pulse: Bars\0Pulse: Fuzzy\0"))
-        app.vis.pulse = PulseStyle(pulse);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("How the music pulses out of the band (P)");
-
-    ImGui::SameLine();
-    ImGui::Checkbox("Color", &app.vis.color);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Spectrum colors or monochrome (C)");
-
-    ImGui::SameLine();
-    if (!app.message.empty())
-        ImGui::TextColored({1.f, 0.45f, 0.45f, 1.f}, "%s", app.message.c_str());
-    else if (loaded)
-        ImGui::TextUnformatted(app.songName.c_str());
-    else
-        ImGui::TextDisabled("No song loaded");
-
+    app.bottomBarH = h;
+    ImGui::GetWindowDrawList()->AddLine({0.f, winH - h}, {winW, winH - h}, IM_COL32(255, 255, 255, 18));
     ImGui::End();
+    ImGui::PopStyleColor();
+}
+
+void saveSnapshot(App& app, int w, int h) {
+    SDL_RenderSetScale(app.renderer, 1.f, 1.f);
+    SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 24, SDL_PIXELFORMAT_RGB24);
+    if (s && SDL_RenderReadPixels(app.renderer, nullptr, SDL_PIXELFORMAT_RGB24, s->pixels, s->pitch) == 0)
+        SDL_SaveBMP(s, app.snapshotPath);
+    SDL_FreeSurface(s);
+    app.running = false;
 }
 
 void frame(void* arg) {
@@ -203,18 +315,25 @@ void frame(void* arg) {
     else
         app.analyzer.decay(dt);
 
-    // UI.
-    int winW = 0, winH = 0;
+    // Layout follows the window every frame (resize, fullscreen, Retina).
+    int winW = 0, winH = 0, outW = 0, outH = 0;
     SDL_GetWindowSize(app.window, &winW, &winH);
+    SDL_GetRendererOutputSize(app.renderer, &outW, &outH);
+    if (winW > 0) app.dpiScale = float(outW) / float(winW);
+
+    // UI.
     ImGui_ImplSDLRenderer2_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
-    drawControls(app, float(winW), float(winH));
+    drawTopBar(app, float(winW));
+    drawBottomBar(app, float(winW), float(winH));
+    SDL_FRect area{0.f, app.topBarH, float(winW),
+                   std::max(1.f, float(winH) - app.topBarH - app.bottomBarH)};
     if (!app.player.loaded()) {
         const char* hint = "Drop a song here or click Open  (MP3, WAV, FLAC, OGG)";
         ImVec2 sz = ImGui::CalcTextSize(hint);
         ImGui::GetForegroundDrawList()->AddText(
-            {(winW - sz.x) * 0.5f, (winH - kControlsHeight) * 0.42f}, IM_COL32(220, 220, 255, 200), hint);
+            {(winW - sz.x) * 0.5f, area.y + area.h * 0.5f - sz.y * 0.5f}, IM_COL32(220, 220, 255, 200), hint);
     }
     ImGui::Render();
 
@@ -222,9 +341,9 @@ void frame(void* arg) {
     SDL_RenderSetScale(app.renderer, app.dpiScale, app.dpiScale);
     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
     SDL_RenderClear(app.renderer);
-    SDL_FRect area{0.f, 0.f, float(winW), float(winH) - kControlsHeight};
     drawVisualizer(app.renderer, area, app.analyzer, app.vis, app.time);
     ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), app.renderer);
+    if (app.snapshotPath && ++app.frameCount == 90) saveSnapshot(app, outW, outH);
     SDL_RenderPresent(app.renderer);
 
 #ifdef __EMSCRIPTEN__
@@ -238,7 +357,8 @@ void setupStyle(App& app) {
 
     // Rasterise the font at the display's pixel density so text stays sharp on
     // Retina screens, then scale it back down to window coordinates.
-    const float size = 16.f * app.dpiScale;
+    app.fontScale = app.dpiScale;
+    const float size = 16.f * app.fontScale;
     ImFontConfig cfg;
     cfg.OversampleH = 2;
     const char* fontCandidates[] = {
@@ -258,11 +378,12 @@ void setupStyle(App& app) {
         cfg.SizePixels = size;
         io.Fonts->AddFontDefault(&cfg);
     }
-    io.FontGlobalScale = 1.f / app.dpiScale;
+    io.FontGlobalScale = 1.f / app.fontScale;
 
     ImGui::StyleColorsDark();
     ImGuiStyle& s = ImGui::GetStyle();
     s.WindowRounding = 0.f;
+    s.WindowBorderSize = 0.f;
     s.FrameRounding = 6.f;
     s.GrabRounding = 6.f;
     s.FramePadding = {10.f, 6.f};
@@ -320,8 +441,15 @@ int main(int argc, char** argv) {
     ImGui_ImplSDL2_InitForSDLRenderer(app.window, app.renderer);
     ImGui_ImplSDLRenderer2_Init(app.renderer);
 
+    if ((app.snapshotPath = SDL_getenv("AUDIOVIS_SNAPSHOT"))) {
+        int w = 0, h = 0;
+        if (const char* sz = SDL_getenv("AUDIOVIS_SNAPSHOT_SIZE"))
+            if (std::sscanf(sz, "%dx%d", &w, &h) == 2) SDL_SetWindowSize(app.window, w, h);
+    }
+
     std::string err;
     if (!app.player.init(err)) app.message = err;
+    if (app.snapshotPath) app.player.setVolume(0.f);
     if (argc > 1) openSong(app, argv[1]);
 
 #ifdef __EMSCRIPTEN__

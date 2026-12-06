@@ -97,7 +97,8 @@ static void test_arc_is_symmetric_and_inside_area() {
     PathPoint a = basePoint(L, 0.f), b = basePoint(L, 1.f), m = basePoint(L, 0.5f);
     CHECK(near(a.y, b.y, 0.01f) && near(a.x + b.x, 1000.f, 0.01f));
     CHECK(m.y < a.y);                      // bows upward
-    CHECK(a.x > 0.f && b.x < 1000.f && a.y < 600.f);
+    CHECK(near(a.x, 0.f, 0.5f) && near(b.x, 1000.f, 0.5f));  // spans edge to edge
+    CHECK(a.y < 600.f);
     CHECK(near(m.nx, 0.f) && near(m.ny, -1.f));
 }
 
@@ -105,6 +106,16 @@ static void test_flat_normal_points_up() {
     BaseLayout L = makeLayout(BaseShape::Flat, 0, 0, 1000, 600, 0.f);
     PathPoint p = basePoint(L, 0.3f);
     CHECK(near(p.nx, 0.f) && near(p.ny, -1.f));
+    CHECK(near(basePoint(L, 0.f).x, 0.f) && near(basePoint(L, 1.f).x, 1000.f));
+}
+
+static void test_bands_scale_with_fullscreen_area() {
+    // A 2560x1440 area offset by a top bar: the arch still spans the full width.
+    BaseLayout L = makeLayout(BaseShape::Curved, 0, 60, 2560, 1300, 0.f);
+    CHECK(near(basePoint(L, 0.f).x, 0.f, 0.5f) && near(basePoint(L, 1.f).x, 2560.f, 0.5f));
+    CHECK(basePoint(L, 0.5f).y > 60.f && basePoint(L, 0.f).y < 1360.f);
+    BaseLayout C = makeLayout(BaseShape::Circle, 0, 60, 2560, 1300, 0.f);
+    CHECK(near(C.cy, 60.f + 650.f) && C.radius + C.maxDisplacement * 1.1f < 650.f);
 }
 
 static void test_spectrum_coord_mirrors_on_circle() {
@@ -131,6 +142,7 @@ int main() {
     test_circle_breathes_with_bass();
     test_arc_is_symmetric_and_inside_area();
     test_flat_normal_points_up();
+    test_bands_scale_with_fullscreen_area();
     test_spectrum_coord_mirrors_on_circle();
     test_spectrum_at_hits_bar_values();
     if (g_failures) {

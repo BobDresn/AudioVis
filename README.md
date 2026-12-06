@@ -38,10 +38,19 @@ cmake -S . -B build -DAUDIOVIS_SYSTEM_SDL=ON
 ## Using it
 
 - **Open a song:** drag a file onto the window, click **Open...**, or pass it on the command line.
-- **Base** (`B`): Circle, Curved or Flat — the band the music grows out of.
-- **Pulse** (`P`): Curve, Bars or Fuzzy.
-- **Color** (`C`): spectrum colors or monochrome.
+- The **top bar** holds playback, volume and every display option as buttons:
+  - **Base** (`B`): Circle, Curved or Flat — the band the music grows out of.
+  - **Pulse** (`P`): Curve, Bars or Fuzzy.
+  - **Color** (`C`): spectrum colors or monochrome.
+  - **Fullscreen** (`F`, `Esc` to leave).
+- The **bottom bar** shows the song title above the progress bar (drag to seek).
 - `Space` play/pause · `←`/`→` seek 5 s · `O` open.
+
+### Screenshot for development
+
+`AUDIOVIS_SNAPSHOT=shot.bmp ./build/AudioVisualizer song.mp3` renders ~1.5 s
+muted, saves a screenshot and exits (`AUDIOVIS_SNAPSHOT_SIZE=1600x900` sets the
+window size).
 
 ## Tests
 

@@ -20,23 +20,22 @@ BaseLayout makeLayout(BaseShape shape, float x, float y, float w, float h, float
             break;
         }
         case BaseShape::Curved: {
-            // An arch whose chord spans most of the width and bows upward.
-            float chord = w * 0.76f;
+            // An arch that runs edge to edge across the area and bows upward.
+            float chord = w;
             float sag = h * 0.20f;
             L.radius = (chord * chord * 0.25f + sag * sag) / (2.f * sag);
             L.halfAngle = std::asin(std::min(1.f, chord * 0.5f / L.radius));
-            float top = y + h * 0.58f;  // highest point of the arch
+            float top = y + h * 0.56f;  // highest point of the arch
             L.cx = x + w * 0.5f;
             L.cy = top + L.radius;
-            L.maxDisplacement = h * 0.38f;
+            L.maxDisplacement = h * 0.42f;
             break;
         }
         case BaseShape::Flat: {
-            float pad = w * 0.04f;
-            L.x0 = x + pad;
-            L.x1 = x + w - pad;
-            L.baseY = y + h * 0.80f;
-            L.maxDisplacement = h * 0.66f;
+            L.x0 = x;  // edge to edge
+            L.x1 = x + w;
+            L.baseY = y + h * 0.82f;
+            L.maxDisplacement = h * 0.70f;
             break;
         }
     }

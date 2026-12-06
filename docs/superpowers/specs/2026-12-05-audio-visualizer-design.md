@@ -15,6 +15,10 @@ WebAssembly (Emscripten) and run in a browser, like CircleGame.
   - Pulse style: Curve (default; one smooth glowing curve), Bars, Fuzzy
     (shimmering strands).
   - Color toggle: spectrum gradient vs. monochrome white.
+  - Curved and Flat bands span the full width; all layout follows the window
+    size every frame, including fullscreen (F / Esc).
+  - Layout: top bar = Open, Play/Pause, Volume, option buttons (no dropdowns),
+    Fullscreen; bottom bar = song title above the progress bar (bottom-most).
   - Shortcuts: B / P / C cycle base, pulse, color. (Revised 2026-12-05;
     replaces the original Bars/Line/Both + waveform design.)
 
