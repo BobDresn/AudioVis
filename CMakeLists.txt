@@ -1,42 +1,72 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.24)
 project(AudioVisualizer C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-if(NOT CMAKE_BUILD_TYPE)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
+include(FetchContent)
+
+# By default SDL2 is downloaded and built from source and linked statically, so
+# the app runs on machines that don't have SDL2 installed. Turn this on to use
+# an SDL2 that is already installed (e.g. Homebrew) for faster first builds.
+option(AUDIOVIS_SYSTEM_SDL "Use an installed SDL2 instead of building it" OFF)
+
 # ---------------------------------------------------------------------------
-# Dependencies
+# SDL2
 # ---------------------------------------------------------------------------
+add_library(sdl2_iface INTERFACE)
 if(EMSCRIPTEN)
     # Emscripten ships its own SDL2 port.
-    set(SDL_FLAGS "-sUSE_SDL=2")
-    add_compile_options(${SDL_FLAGS})
-    add_link_options(${SDL_FLAGS})
-    add_library(sdl2_iface INTERFACE)
-else()
+    target_compile_options(sdl2_iface INTERFACE "-sUSE_SDL=2")
+    target_link_options(sdl2_iface INTERFACE "-sUSE_SDL=2")
+elseif(AUDIOVIS_SYSTEM_SDL)
     find_package(SDL2 REQUIRED)
-    add_library(sdl2_iface INTERFACE)
     if(TARGET SDL2::SDL2)
         target_link_libraries(sdl2_iface INTERFACE SDL2::SDL2)
     else()
         target_include_directories(sdl2_iface INTERFACE ${SDL2_INCLUDE_DIRS})
         target_link_libraries(sdl2_iface INTERFACE ${SDL2_LIBRARIES})
     endif()
+else()
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_TEST OFF CACHE BOOL "" FORCE)
+    set(SDL2_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
+    set(SDL2_DISABLE_UNINSTALL ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(SDL2
+        URL https://github.com/libsdl-org/SDL/releases/download/release-2.30.10/SDL2-2.30.10.tar.gz
+        URL_HASH SHA256=f59adf36a0fcf4c94198e7d3d776c1b3824211ab7aeebeb31fe19836661196aa
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    FetchContent_MakeAvailable(SDL2)
+    target_link_libraries(sdl2_iface INTERFACE SDL2::SDL2-static)
+endif()
+if(TARGET SDL2::SDL2main)
+    target_link_libraries(sdl2_iface INTERFACE SDL2::SDL2main)  # Windows entry point
 endif()
 
-# Dear ImGui (SDL2 platform + SDL_Renderer backend; both work under Emscripten)
-add_library(imgui STATIC
-    imgui/imgui.cpp
-    imgui/imgui_draw.cpp
-    imgui/imgui_tables.cpp
-    imgui/imgui_widgets.cpp
-    imgui/backends/imgui_impl_sdl2.cpp
-    imgui/backends/imgui_impl_sdlrenderer2.cpp
+# ---------------------------------------------------------------------------
+# Dear ImGui (downloaded; SDL2 platform + SDL_Renderer backends)
+# ---------------------------------------------------------------------------
+FetchContent_Declare(imgui
+    URL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.8.tar.gz
+    URL_HASH SHA256=db3a2e02bfd6c269adf0968950573053d002f40bdfb9ef2e4a90bce804b0f286
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
-target_include_directories(imgui PUBLIC imgui imgui/backends)
+FetchContent_MakeAvailable(imgui)  # no CMakeLists.txt upstream: just downloads
+
+add_library(imgui STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl2.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer2.cpp
+)
+target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
 target_link_libraries(imgui PUBLIC sdl2_iface)
 
 # ---------------------------------------------------------------------------
@@ -67,6 +97,8 @@ if(APPLE)
         "-framework CoreAudio"
         "-framework AudioToolbox"
     )
+elseif(WIN32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE comdlg32 ole32)  # file dialog
 elseif(UNIX AND NOT EMSCRIPTEN)
     target_link_libraries(${PROJECT_NAME} PRIVATE pthread m dl)
 endif()
